@@ -117,6 +117,316 @@ curl -s http://localhost:8083/connectors/orders-db-source/status | jq
 open http://localhost:9001   # login: minioadmin / minioadmin
 ```
 
+## Professional Kafka Connect workflow
+
+The Makefile is an operator-friendly entry point for the POC lifecycle:
+
+```bash
+# 1. Build and start all services.
+make up
+
+# 2. Inspect service/container health and startup state.
+make ps
+
+# 3. Register missing connectors and wait for RUNNING tasks.
+make register
+
+# 4. Inspect registered connector names and task states.
+make status
+make validate
+
+# 5. Follow recent platform logs.
+make logs
+
+# 6. Stop containers without deleting volumes.
+make down
+
+# 7. Stop containers and delete POC volumes for a clean rerun.
+make clean
+```
+
+## Recovered startup runbook
+
+Use this sequence when Docker containers with the expected names already exist from another
+Compose project, or when the platform was stopped and needs a clean restart.
+
+### 1. Inspect existing containers
+
+```bash
+docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}\t{{.Labels}}'
+```
+
+Only remove containers that belong to this POC or an old copy of this POC. Containers can share
+generic names even when they belong to another Compose project; inspect their Compose labels,
+config files, and working directories before removing them.
+
+### 2. Remove known old POC containers
+
+The containers below are examples of the names used by an older fixed-name Compose configuration.
+If an unrelated application uses one of these names, stop/rename that application instead.
+
+```bash
+docker rm -f minio kafka orders-db analytics-db 2>/dev/null || true
+docker rm -f kafka-connect order-service analytics-service minio-init connector-init 2>/dev/null || true
+```
+
+If Compose reports fixed-name conflicts again, remove the named container only after confirming
+its owner in `docker inspect`.
+
+### 3. Remove this project's Compose resources
+
+Run from the repository root:
+
+```bash
+cd /Users/benraiss/Work/stream-data-integration-platform
+docker compose down --remove-orphans
+```
+
+For a clean POC reset that deletes source/sink databases and object storage:
+
+```bash
+docker compose down -v --remove-orphans
+```
+
+Do not use `-v` if POC data should be preserved.
+
+### 4. Start and inspect
+
+```bash
+make up
+docker compose ps
+```
+
+The Compose project now uses generated container names. Prefer service names and
+`docker compose exec`, rather than assuming containers are named `kafka`, `minio`, or
+`kafka-connect`.
+
+If MinIO exits with `file access denied` under `/data/.minio.sys`, the current Compose file has a
+`minio-volume-init` one-shot service that changes the named-volume ownership to the Bitnami
+runtime UID/GID 1001. Verify it is present and rerun:
+
+```bash
+docker compose up -d --force-recreate minio-volume-init minio
+docker compose ps minio-volume-init minio
+docker compose logs --tail=100 minio
+```
+
+Then start or restart the complete platform:
+
+```bash
+docker compose up -d --build
+```
+
+### 5. Register and validate
+
+Wait until databases and Kafka Connect are healthy, then:
+
+```bash
+make register
+make validate
+make status
+```
+
+The validator uses `docker compose exec -T kafka`, so it does not depend on Docker's
+project-qualified container name.
+
+### 6. Diagnose a failed startup
+
+```bash
+docker compose ps -a
+docker compose logs --tail=100 minio
+docker compose logs --tail=100 kafka-connect
+docker compose logs --tail=100 connector-init
+```
+
+Check port ownership if Docker reports a published-port conflict:
+
+```bash
+docker ps --format 'table {{.Names}}\t{{.Ports}}'
+lsof -nP -iTCP -sTCP:LISTEN | grep -E '(5432|5433|8080|8081|8083|9000|9001|9092)'
+```
+
+For a clean POC rerun after fixing the cause:
+
+```bash
+docker compose down -v --remove-orphans
+make up
+make register
+make validate
+make status
+```
+
+### Verified successful run
+
+After startup, the following checks should show all services and connectors healthy:
+
+```bash
+docker compose ps
+
+curl -fsS http://localhost:8083/connectors | python3 -m json.tool
+curl -fsS http://localhost:8083/connectors/orders-db-source/status | python3 -m json.tool
+curl -fsS http://localhost:8083/connectors/orders-to-analytics-jdbc-sink/status | python3 -m json.tool
+curl -fsS http://localhost:8083/connectors/orders-to-s3-sink/status | python3 -m json.tool
+```
+
+Create an order and verify both sink-derived views:
+
+```bash
+curl -fsS -X POST http://localhost:8080/api/orders \
+  -H "Content-Type: application/json" \
+  -d '{"customerId":"cust-1","customerEmail":"a@b.com","totalAmount":99.99}' \
+  | python3 -m json.tool
+
+curl -fsS http://localhost:8081/api/analytics/orders-from-db | python3 -m json.tool
+curl -fsS http://localhost:8081/api/analytics/orders-from-s3/keys | python3 -m json.tool
+```
+
+A successful S3 key list should contain a path similar to:
+
+```text
+topics/orders-server.public.orders/partition=0/orders-server.public.orders+0+0000000000.json
+```
+
+### Clean reset and post-reset startup
+
+Use `-v` only when POC data may be discarded:
+
+```bash
+docker compose down -v --remove-orphans
+make up
+docker compose ps
+```
+
+Immediately after `make up`, services and applications may still be starting. Wait for databases,
+Kafka Connect, and applications to become ready before running the validator:
+
+```bash
+docker compose ps
+docker compose logs --tail=100 analytics-service
+docker compose logs --tail=100 kafka-connect
+docker compose logs --tail=100 connector-init
+
+make register
+make validate
+make status
+```
+
+If `make validate` is run during the startup window and reports `Connection reset by peer`, an
+application not ready, or an S3 sink not yet registered, wait and retry the checks; do not interpret
+a startup race as evidence of a permanently broken platform. For example:
+
+```bash
+docker compose ps
+curl -fsS http://localhost:8081/actuator/health
+curl -fsS http://localhost:8083/connectors
+make register
+make validate
+```
+
+If `analytics-service` repeatedly exits or resets connections, inspect:
+
+```bash
+docker compose logs --tail=200 analytics-service
+docker compose restart analytics-service
+docker compose logs --tail=100 analytics-service
+curl -fsS http://localhost:8081/actuator/health
+```
+
+### Step-by-step data-flow runbook
+
+1. **Start the platform**
+   - Comment: Kafka, databases, MinIO, applications, and Kafka Connect have their own startup roles.
+   - Command: `make up`
+   - Verify: `docker compose ps`
+
+2. **Wait for and inspect Kafka Connect**
+   - Comment: plugin loading and internal topic creation can take longer than application startup.
+   - Command: `curl -fsS http://localhost:8083/ | jq`
+   - Verify: `curl -fsS http://localhost:8083/connector-plugins | jq`
+
+3. **Register connectors**
+   - Comment: `connector-init` performs automatic first-start registration; `make register` is the repeatable manual path.
+   - Command: `make register`
+   - Verify: `curl -fsS http://localhost:8083/connectors | jq`
+
+4. **Check every task**
+   - Comment: a connector can be present but a task can be FAILED or RESTARTING.
+   - Commands:
+     ```bash
+     curl -fsS http://localhost:8083/connectors/orders-db-source/status | jq
+     curl -fsS http://localhost:8083/connectors/orders-to-analytics-jdbc-sink/status | jq
+     curl -fsS http://localhost:8083/connectors/orders-to-s3-sink/status | jq
+     ```
+
+5. **Create and update an order**
+   - Comment: database writes are the source of truth for this POC; CDC observes those writes.
+   - Commands:
+     ```bash
+     curl -fsS -X POST http://localhost:8080/api/orders \
+       -H "Content-Type: application/json" \
+       -d '{"customerId":"cust-1","customerEmail":"a@b.com","totalAmount":99.99}' | jq
+     curl -fsS -X PATCH http://localhost:8080/api/orders/1/status \
+       -H "Content-Type: application/json" \
+       -d '{"status":"COMPLETED"}' | jq
+     ```
+
+6. **Inspect Kafka**
+   - Comment: the topic is derived from the Debezium source topic prefix and table name.
+   - Commands:
+     ```bash
+     docker compose exec -T kafka /opt/kafka/bin/kafka-topics.sh \
+       --bootstrap-server kafka:29092 --list | grep orders
+     docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
+       --bootstrap-server kafka:29092 \
+       --topic orders-server.public.orders --from-beginning --max-messages 1
+     ```
+
+7. **Validate both sinks**
+   - Comment: SQL and object storage are independent derived destinations and may differ briefly.
+   - Commands:
+     ```bash
+     curl -fsS http://localhost:8081/api/analytics/orders-from-db | jq
+     curl -fsS http://localhost:8081/api/analytics/orders-from-s3/keys | jq
+     ```
+
+8. **Inspect failures and dead-letter topics**
+   - Comment: sink record and processing failures use tolerance plus a DLQ topic instead of silently failing the whole platform.
+   - Commands:
+     ```bash
+     docker compose exec -T kafka /opt/kafka/bin/kafka-topics.sh \
+       --bootstrap-server kafka:29092 --list | grep '\.dlq$'
+     docker compose logs --tail=200 kafka-connect
+     ```
+
+9. **Pause, resume, restart, or reconfigure**
+   - Comment: these operations are useful for controlled maintenance and configuration changes.
+   - Commands:
+     ```bash
+     curl -fsS -X PUT http://localhost:8083/connectors/orders-db-source/pause
+     curl -fsS -X PUT http://localhost:8083/connectors/orders-db-source/resume
+     curl -fsS -X POST http://localhost:8083/connectors/orders-db-source/restart
+     ```
+
+10. **Clean and repeat**
+    - Comment: use `make clean` only when POC data and local source/sink offsets may be discarded.
+    - Command: `make clean && make up`
+
+### Connector lifecycle and configuration changes
+
+`make register` is intentionally non-destructive: it creates missing connectors but does not overwrite live
+configuration. This prevents accidental changes during repeated startup. After reviewing a change in
+`connectors/*.json`, apply the `config` object explicitly:
+
+```bash
+# Example for the JDBC sink; use a JSON-aware tool to extract the config object.
+curl -fsS -X PUT \
+  -H "Content-Type: application/json" \
+  --data "$(python3 -c 'import json; print(json.dumps(json.load(open(\"connectors/jdbc-analytics-sink.json\"))[\"config\"]))')" \
+  http://localhost:8083/connectors/orders-to-analytics-jdbc-sink/config | jq
+curl -fsS -X POST \
+  http://localhost:8083/connectors/orders-to-analytics-jdbc-sink/restart
+```
+
 ### MinIO: where to find S3 sink files
 
 Objects are **not** at the bucket root. In the MinIO console (http://localhost:9001):
@@ -149,6 +459,55 @@ If you see no objects:
 - `connectors/`           – JSON configs for source and sink connectors
 - `scripts/`              – DB init SQL and connector registration scripts
 - `docker-compose.yml`    – All services (Kafka, Connect, DBs, MinIO, apps)
+
+## GitHub publishing workflow
+
+Run from the repository root:
+
+```bash
+cd /Users/benraiss/Work/stream-data-integration-platform
+
+# Verify the working tree and current branch.
+git status
+git branch --show-current
+
+# Synchronize remote-tracking state before committing/pushing.
+git fetch origin
+
+# Review and stage intended changes.
+git diff
+git add -A
+git status
+
+# Commit changes.
+git commit -m "Improve Kafka Connect platform startup and operations"
+
+# Push the current branch and set upstream tracking.
+git push -u origin main
+```
+
+If `git push` rejects a non-fast-forward update, do not use `--force` on shared branches.
+Fetch and integrate the remote branch first:
+
+```bash
+git fetch origin
+git rebase origin/main
+git push -u origin main
+```
+
+Resolve reported conflicts, run:
+
+```bash
+git add <resolved-files>
+git rebase --continue
+```
+
+If GitHub authentication is not configured:
+
+```bash
+gh auth login
+gh auth status
+```
 
 ## Notes
 

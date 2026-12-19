@@ -15,6 +15,14 @@
     "key.converter": "org.apache.kafka.connect.storage.StringConverter",
     "value.converter": "org.apache.kafka.connect.json.JsonConverter",
     "value.converter.schemas.enable": "true",
-    "partitioner.class": "io.confluent.connect.storage.partitioner.DefaultPartitioner"
+    "partitioner.class": "io.confluent.connect.storage.partitioner.DefaultPartitioner",
+    "errors.tolerance": "all",
+    "errors.log.enable": "true",
+    "errors.log.include.messages": "true",
+    "errors.deadletterqueue.topic.name": "orders.s3-sink.dlq",
+    "errors.deadletterqueue.topic.replication.factor": "1",
+    "errors.deadletterqueue.context.headers.enable": "true",
+    "retry.backoff.ms": "1000",
+    "max.retries": "10"
   }
 }

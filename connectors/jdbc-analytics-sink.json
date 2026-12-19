@@ -16,6 +16,14 @@
     "value.converter": "org.apache.kafka.connect.json.JsonConverter",
     "value.converter.schemas.enable": "true",
     "table.name.format": "order_events",
-    "fields.whitelist": "id,order_number,customer_id,customer_email,total_amount,currency,status,created_at"
+    "fields.whitelist": "id,order_number,customer_id,customer_email,total_amount,currency,status,created_at",
+    "errors.tolerance": "all",
+    "errors.log.enable": "true",
+    "errors.log.include.messages": "true",
+    "errors.deadletterqueue.topic.name": "orders.jdbc-sink.dlq",
+    "errors.deadletterqueue.topic.replication.factor": "1",
+    "errors.deadletterqueue.context.headers.enable": "true",
+    "retry.backoff.ms": "1000",
+    "max.retries": "10"
   }
 }

@@ -3,7 +3,6 @@ services:
   kafka:
     image: apache/kafka:3.8.1
     hostname: kafka
-    container_name: kafka
     ports:
       - "9092:9092"
       - "29092:29092"
@@ -30,7 +29,6 @@ services:
   orders-db:
     image: postgres:15-alpine
     hostname: orders-db
-    container_name: orders-db
     ports:
       - "5432:5432"
     environment:
@@ -51,7 +49,6 @@ services:
   analytics-db:
     image: postgres:15-alpine
     hostname: analytics-db
-    container_name: analytics-db
     ports:
       - "5433:5432"
     environment:
@@ -67,11 +64,21 @@ services:
       timeout: 5s
       retries: 5
 
+  # Initialize the MinIO named volume for the Bitnami non-root runtime (UID/GID 1001).
+  minio-volume-init:
+    image: busybox:1.36
+    restart: "no"
+    volumes:
+      - minio-data:/data
+    entrypoint: ["/bin/sh", "-c", "chown -R 1001:1001 /data && chmod -R u+rwX /data"]
+
   # S3-compatible storage (MinIO) - S3 sink connector writes here
   minio:
     image: bitnamilegacy/minio:latest
     hostname: minio
-    container_name: minio
+    depends_on:
+      minio-volume-init:
+        condition: service_completed_successfully
     ports:
       - "9000:9000"
       - "9001:9001"
@@ -91,7 +98,6 @@ services:
   # Create MinIO bucket on startup (one-shot: exits 0 after creating bucket)
   minio-init:
     image: bitnamilegacy/minio-client:latest
-    container_name: minio-init
     restart: "no"
     depends_on:
       minio:
@@ -110,7 +116,6 @@ services:
       context: ./kafka-connect
       dockerfile: Dockerfile
     hostname: kafka-connect
-    container_name: kafka-connect
     depends_on:
       kafka:
         condition: service_started
@@ -146,11 +151,11 @@ services:
       timeout: 5s
       retries: 10
       start_period: 60s
+    restart: unless-stopped
 
-  # Register Kafka Connect connectors (one-shot: exits after registering)
+  # Register Kafka Connect connectors (one-shot: exits after validating registration)
   connector-init:
     image: curlimages/curl:latest
-    container_name: connector-init
     restart: "no"
     depends_on:
       kafka-connect:
@@ -167,12 +172,12 @@ services:
     build:
       context: ./order-service
       dockerfile: Dockerfile
-    container_name: order-service
     depends_on:
       orders-db:
         condition: service_healthy
     ports:
       - "8080:8080"
+    restart: unless-stopped
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://orders-db:5432/orders
       SPRING_DATASOURCE_USERNAME: orderuser
@@ -185,7 +190,6 @@ services:
     build:
       context: ./analytics-service
       dockerfile: Dockerfile
-    container_name: analytics-service
     depends_on:
       analytics-db:
         condition: service_healthy
@@ -195,6 +199,7 @@ services:
         condition: service_healthy
     ports:
       - "8081:8081"
+    restart: unless-stopped
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://analytics-db:5432/analytics
       SPRING_DATASOURCE_USERNAME: analyticsuser
