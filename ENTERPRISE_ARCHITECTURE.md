@@ -1,23 +1,23 @@
-# OrderStream Data Integration Platform
+# Enterprise Data Integration Streaming Platform
 
 ## 1. Executive summary
 
-OrderStream is an enterprise reference architecture for moving order data from operational systems to analytical and archival destinations using change data capture (CDC), Apache Kafka, and Kafka Connect. The current implementation proves the data path:
+The Enterprise Data Integration Streaming Platform is intended to provide governed, reliable movement of data from operational systems to analytical and archival destinations. The current implementation is an order-domain reference flow:
 
 `Order Service -> PostgreSQL -> Debezium -> Kafka -> JDBC Sink + S3 Sink -> Analytics PostgreSQL / object storage`
 
-The project is useful for studying integration patterns, but the checked-in Docker Compose environment is a learning POC, not a production platform. Enterprise value comes from standardized connectors, replayable events, decoupled consumers, schema governance, operational controls, and auditable delivery.
+The checked-in Docker Compose environment is a learning POC, not a production platform. The product identity and Java namespaces are now platform-oriented, but the APIs, schemas, and connector configurations are still order-specific. Enterprise value will come from standardized connectors, replayable contracts, decoupled consumers, schema governance, operational controls, and auditable delivery.
 
-## 2. Professional project naming
+## 2. Platform identity and naming conventions
 
-**OrderStream Data Integration Platform** is the recommended name.
+The selected product name is **Enterprise Data Integration Streaming Platform**.
 
-- **OrderStream** communicates the business domain.
-- **Data Integration Platform** communicates the reusable technical capability rather than an implementation-specific “Kafka Connect example.”
-- It can evolve beyond orders without a misleading name.
-- A repository/module directory should use `orderstream-data-integration-platform`.
+- Repository slug: `enterprise-data-integration-streaming-platform`.
+- Java namespace: `com.enterprise.dataintegration`.
+- Service modules describe application responsibilities: `order-management-service` is the order-domain source reference, and `analytics-query-service` serves the derived read model.
+- Keep domain models and topic/table names explicit; do not imply that the current order example already supports arbitrary domains.
 
-The name should not imply that Kafka Connect is the only integration mechanism: Kafka Connect is the managed integration plane for the POC.
+The name does not imply that Kafka Connect is the only integration mechanism. It is the managed integration runtime used by this reference implementation.
 
 ## 3. Problem statement
 
@@ -36,7 +36,7 @@ The architecture should solve data movement, not become the sole source of busin
 
 ```text
                       +-------------------+
-                      |  order-service    |
+                      | order-management |
                       |  REST / JPA       |
                       +---------+---------+
                                 |
@@ -65,7 +65,7 @@ The architecture should solve data movement, not become the sole source of busin
                            +----+-----+
                                 v
                       +-------------------+
-                      | analytics-service |
+                      | analytics-query  |
                       | SQL / S3 APIs     |
                       +-------------------+
 ```
@@ -74,14 +74,14 @@ The architecture should solve data movement, not become the sole source of busin
 
 | Component | Responsibility |
 |---|---|
-| order-service | Validates and exposes order operations; writes the operational database |
+| order-management-service | Validates and exposes order operations; writes the operational database |
 | orders-db | Operational order data and Debezium logical-replication source |
 | Debezium source | Emits database changes to Kafka |
 | Kafka | Durable, replayable integration/event transport |
 | JDBC sink | Projects order changes into the analytics relational model |
 | S3 sink | Archives order change records in object storage |
 | analytics-db | Query-optimized replicated relational view |
-| analytics-service | Demonstrates SQL and object-store consumers |
+| analytics-query-service | Demonstrates SQL and object-store read APIs |
 
 ## 5. Kafka Connect concepts demonstrated
 
@@ -175,6 +175,39 @@ For a production-like reference deployment:
 - Infrastructure as code and Helm/Kubernetes if cloud-native deployment is required.
 - Backup/restore validation and connector offset-recovery procedures.
 
+### Selected deployment direction and provisional planning profile
+
+The initial target is **self-managed Kafka and Kafka Connect on Kubernetes**. Strimzi is the
+provisional operator choice for Kafka, Connect clusters, and declarative connector lifecycle.
+This is an architectural direction, not a deployed Kubernetes implementation.
+
+Until workload and service objectives are supplied, use this planning profile for design and
+capacity exercises only:
+
+| Dimension | Provisional assumption |
+|---|---|
+| Throughput | 100 events/second sustained; 1,000 events/second short bursts |
+| Record size | 10 KiB average |
+| Kafka retention | 7 days for the initial integration topics |
+| Availability objective | 99.9% monthly for the streaming plane |
+| Recovery point objective | At most 5 minutes of acknowledged data loss |
+| Recovery time objective | Restore service within 1 hour |
+
+At that event rate and record size, seven days is roughly 605 GB of uncompressed payload before
+replication, indexes, protocol overhead, and operational headroom; replication factor 3 makes the
+payload-only storage floor roughly 1.8 TB. Compression and actual record distributions must be
+measured before selecting broker/PVC sizes. These values are not approved SLOs or capacity
+commitments.
+
+The production topology should use at least three Kafka brokers and three KRaft controllers,
+spread across failure zones with persistent storage; Connect should run in distributed mode with
+multiple workers. Source/CDC and sink workloads should be isolated into separate Connect worker
+groups when the operational model permits. Orders PostgreSQL should be an HA external database (or
+an approved database operator) with monitored WAL and replication-slot limits. MinIO in Compose is
+for local development only; production object storage must use the organization's supported,
+durable storage service. TLS, Kafka ACLs, managed secrets, backup/restore drills, and connector
+offset recovery are prerequisites before production traffic.
+
 ## 10. Data contract and topic design
 
 The POC should evolve toward an explicit contract, for example:
@@ -231,16 +264,27 @@ Alerts should include severity, owner, runbook, and business impact.
 
 ## 14. Implementation roadmap
 
-### Phase 1 — POC hardening
+### Phase 1 — Platform foundation
 
-- Add repeatable startup and health checks.
-- Keep connector registration idempotent.
+- Establish platform-oriented project, module, Java package, and artifact names while preserving the reference flow. (Completed in the current change.)
+- Keep connector registration idempotent and retain repeatable startup/health checks.
+- Add bounded order listing, reject invalid pagination/status requests, and include controller tests in the container build.
+- Keep the object-storage bucket private rather than granting anonymous download access.
+- Do not include failed record payloads in connector error logs; DLQ records still require access controls and retention policy.
 - Pin reviewed plugin and image versions.
 - Add status/DLQ diagnostics.
-- Separate MinIO fix and connector changes from unrelated work.
+- Validate the renamed modules and container build.
 
-### Phase 2 — Production-like reference
+### Phase 2 — Multi-domain contracts and correctness
 
+- Separate shared platform conventions from the order-domain reference application.
+- Define versioned, domain-owned data contracts and schema compatibility rules.
+- Prove onboarding with a second domain without cloning order-specific application code.
+- Specify update/delete semantics, replay, idempotency, retry, DLQ ownership, and source-to-sink reconciliation.
+
+### Phase 3 — Production-like reference
+
+- Implement the selected Strimzi/Kubernetes reference using the provisional capacity profile, then validate it in a representative cluster.
 - Replace static Compose credentials with environment/secret abstraction.
 - Add schema registry and contract tests.
 - Introduce TLS, ACL/RBAC, and least privilege.
@@ -248,7 +292,7 @@ Alerts should include severity, owner, runbook, and business impact.
 - Add metrics, dashboards, logs, traces, and alert runbooks.
 - Add source/sink reconciliation.
 
-### Phase 3 — Enterprise platform
+### Phase 4 — Enterprise platform
 
 - CI/CD for connectors and schemas.
 - Multi-environment promotion.
@@ -256,6 +300,7 @@ Alerts should include severity, owner, runbook, and business impact.
 - Multi-region/disaster recovery.
 - Capacity and cost controls.
 - Platform self-service and policy guardrails.
+- Deploy redundant Kafka brokers and Kafka Connect workers, then exercise backup/restore and recovery against defined SLOs.
 
 ## 15. Kafka Connect suitability
 
@@ -277,7 +322,9 @@ Consider application code or stream processing instead when:
 
 ## 16. POC audit status
 
-The POC includes targeted fixes for Docker Compose KRaft addressing, S3 path-style access, obsolete Compose syntax, connector configuration cleanup, and registration failure handling. Both Spring modules compile and pass their Maven tests in the local audit environment. Full Docker runtime validation requires Docker Desktop to be running.
+The current hardening increment adds deterministic bounded order listing, rejects invalid paging and blank status updates, executes controller tests as part of both Docker image builds, and configures the MinIO orders bucket as private. Validation completed: 3 order-management-service tests and 2 analytics-query-service tests passed; the Compose model and smoke validator passed; one created order was observed in both analytics PostgreSQL and MinIO; anonymous object retrieval returned HTTP 403. The validation stack was stopped without deleting its volumes.
+
+These are functional and smoke checks, not a production-readiness certification. Compose still runs a single Kafka broker and Connect worker with plaintext listeners, static credentials, and replication factor 1. No load, failover, backup/restore, schema evolution, security penetration, or disaster-recovery test has been performed.
 
 ## 17. Study guide
 

@@ -1,18 +1,20 @@
-# OrderStream Data Integration Platform
+# Enterprise Data Integration Streaming Platform
 
-**Enterprise CDC and data-product integration platform (Kafka Connect POC)**
+**A reference implementation for CDC-driven data integration using Kafka Connect.**
 
-A proof-of-concept demonstrating **Kafka Connect** with a real use case: orders flow from an **order-service** into a database, then a **source connector** streams changes to Kafka; two **sink connectors** persist the same stream to **PostgreSQL** (analytics DB) and **S3 (MinIO)**. An **analytics-service** reads from both stores.
+This repository is the first reference domain for a broader data integration platform. It demonstrates orders flowing from the **order-management-service** into PostgreSQL, then a Debezium source connector streams database changes to Kafka. Two independent sink connectors persist the stream to **PostgreSQL** and **S3-compatible MinIO**. The **analytics-query-service** reads from those derived stores.
 
-For the enterprise context, target architecture, control planes, operational requirements, and roadmap, see [ENTERPRISE_ARCHITECTURE.md](ENTERPRISE_ARCHITECTURE.md).
+The current application and schema are still order-specific; the platform has not yet been generalized for arbitrary domains. For the target architecture, production gaps, and staged roadmap, see [ENTERPRISE_ARCHITECTURE.md](ENTERPRISE_ARCHITECTURE.md).
 
 Kafka runs in **KRaft mode** (Apache Kafka 3.8.1)—no Zookeeper.
+
+Compose now uses the project name `enterprise-data-integration-streaming-platform`. Because Docker Compose scopes named volumes to the project name, existing volumes from the previous project name are not automatically reused or migrated. Back up or deliberately migrate existing data before removing old volumes; do not run `docker compose down -v` on the old project if that data must be retained.
 
 ## Architecture
 
 ```
 ┌─────────────────┐     ┌──────────────┐     ┌─────────────────────────────────────────┐
-│  order-service  │────▶│  orders-db   │     │           Kafka Connect                  │
+│ order-management│────▶│  orders-db   │     │           Kafka Connect                  │
 │  (REST API)     │     │  (Postgres)  │────▶│  Source: Debezium PostgreSQL             │
 └─────────────────┘     └──────────────┘     │  → Topic: orders-server.public.orders   │
                                               │  Sink 1: JDBC → analytics-db             │
@@ -30,7 +32,7 @@ Kafka runs in **KRaft mode** (Apache Kafka 3.8.1)—no Zookeeper.
                     └─────────────────────┬───────────────────────┘                       │
                                          ▼                                                 │
                               ┌─────────────────────┐                                     │
-                              │  analytics-service  │◀────────────────────────────────────┘
+                              │ analytics-query-svc │◀────────────────────────────────────┘
                               │  - /orders-from-db  │   (reads from both SQL and S3)
                               │  - /orders-from-s3  │
                               └─────────────────────┘
@@ -49,6 +51,8 @@ Kafka runs in **KRaft mode** (Apache Kafka 3.8.1)—no Zookeeper.
    docker compose up -d --build
    ```
 
+   The service image builds run each module's Maven tests before packaging.
+
 2. **Wait for services** (Kafka Connect can take 1–2 minutes to become healthy). Optional: run connector registration manually if you didn’t rely on `connector-init`:
 
    ```bash
@@ -56,7 +60,7 @@ Kafka runs in **KRaft mode** (Apache Kafka 3.8.1)—no Zookeeper.
    ./scripts/register-connectors.sh
    ```
 
-3. **Create some orders** (order-service writes to `orders-db`):
+3. **Create some orders** (`order-management-service` writes to `orders-db`):
 
    ```bash
    curl -X POST http://localhost:8080/api/orders \
@@ -77,15 +81,17 @@ Kafka runs in **KRaft mode** (Apache Kafka 3.8.1)—no Zookeeper.
      `GET http://localhost:8081/api/analytics/orders-from-s3/summary`  
      `GET http://localhost:8081/api/analytics/orders-from-s3/keys`
 
+Order listing supports `page` (zero-based) and `limit` parameters, with a maximum page size of 100 (for example, `GET /api/orders?page=0&limit=50`). Analytics list limits must be positive and are capped at 100 (50 for customer queries). Requests with a non-positive limit or negative page receive HTTP 400. The MinIO bucket is private; access the objects through the analytics API or the authenticated MinIO console.
+
 ## Services & Ports
 
 | Service          | Port(s)      | Description                                      |
 |------------------|--------------|--------------------------------------------------|
-| order-service    | 8080         | REST API; persists orders to `orders-db`         |
-| analytics-service| 8081         | Reads from analytics-db and MinIO                 |
+| order-management-service | 8080 | REST API; persists orders to `orders-db` |
+| analytics-query-service | 8081 | Reads from analytics-db and MinIO |
 | Kafka (KRaft)    | 9092, 29092, 9093 | Broker; no Zookeeper (Apache Kafka 3.8.1)    |
 | Kafka Connect    | 8083         | REST API for connector management                 |
-| orders-db        | 5432         | PostgreSQL (order-service + Debezium source)     |
+| orders-db        | 5432         | PostgreSQL (order-management-service + Debezium source) |
 | analytics-db      | 5433 (host)  | PostgreSQL (JDBC sink target)                     |
 | MinIO            | 9000, 9001   | S3-compatible storage (S3 sink target); 9001 UI  |
 
@@ -167,7 +173,7 @@ If an unrelated application uses one of these names, stop/rename that applicatio
 
 ```bash
 docker rm -f minio kafka orders-db analytics-db 2>/dev/null || true
-docker rm -f kafka-connect order-service analytics-service minio-init connector-init 2>/dev/null || true
+docker rm -f kafka-connect order-management-service analytics-query-service minio-init connector-init 2>/dev/null || true
 ```
 
 If Compose reports fixed-name conflicts again, remove the named container only after confirming
@@ -178,7 +184,7 @@ its owner in `docker inspect`.
 Run from the repository root:
 
 ```bash
-cd /Users/benraiss/Work/stream-data-integration-platform
+cd /path/to/your/checkout
 docker compose down --remove-orphans
 ```
 
@@ -302,7 +308,7 @@ Kafka Connect, and applications to become ready before running the validator:
 
 ```bash
 docker compose ps
-docker compose logs --tail=100 analytics-service
+docker compose logs --tail=100 analytics-query-service
 docker compose logs --tail=100 kafka-connect
 docker compose logs --tail=100 connector-init
 
@@ -323,12 +329,12 @@ make register
 make validate
 ```
 
-If `analytics-service` repeatedly exits or resets connections, inspect:
+If `analytics-query-service` repeatedly exits or resets connections, inspect:
 
 ```bash
-docker compose logs --tail=200 analytics-service
-docker compose restart analytics-service
-docker compose logs --tail=100 analytics-service
+docker compose logs --tail=200 analytics-query-service
+docker compose restart analytics-query-service
+docker compose logs --tail=100 analytics-query-service
 curl -fsS http://localhost:8081/actuator/health
 ```
 
@@ -447,14 +453,14 @@ If you see no objects:
   then:  
   `curl -s -X POST http://localhost:8083/connectors/orders-to-s3-sink/restart`
 - **Create at least one order** so the topic has messages; with `flush.size=1`, one record should produce one file.
-- **List keys via analytics-service:**  
+- **List keys via analytics-query-service:**
   `curl -s http://localhost:8081/api/analytics/orders-from-s3/keys | jq`  
   If this returns keys, MinIO has data; use the same path in the console (e.g. `topics/orders-server.public.orders/partition=0/...`).
 
 ## Project Layout
 
-- `order-service/`        – Spring Boot app; orders API and JPA to `orders-db`
-- `analytics-service/`    – Spring Boot app; reads from analytics-db and MinIO
+- `order-management-service/` – Spring Boot order-domain reference API and JPA persistence
+- `analytics-query-service/`  – Spring Boot read API for analytics-db and MinIO
 - `kafka-connect/`        – Dockerfile for Connect with Debezium, JDBC, S3 plugins
 - `connectors/`           – JSON configs for source and sink connectors
 - `scripts/`              – DB init SQL and connector registration scripts
@@ -465,7 +471,7 @@ If you see no objects:
 Run from the repository root:
 
 ```bash
-cd /Users/benraiss/Work/stream-data-integration-platform
+cd /path/to/your/checkout
 
 # Verify the working tree and current branch.
 git status

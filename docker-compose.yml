@@ -1,3 +1,5 @@
+name: enterprise-data-integration-streaming-platform
+
 services:
   # Apache Kafka 3.8.1 in KRaft mode (no Zookeeper)
   kafka:
@@ -25,7 +27,7 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
 
-  # Orders database - order-service writes here; Debezium reads from here
+  # Orders database - the order management service writes here; Debezium reads from here
   orders-db:
     image: postgres:15-alpine
     hostname: orders-db
@@ -95,20 +97,20 @@ services:
       retries: 5
       start_period: 10s
 
-  # Create MinIO bucket on startup (one-shot: exits 0 after creating bucket)
+  # Create a private MinIO bucket on startup (one-shot).
   minio-init:
     image: bitnamilegacy/minio-client:latest
     restart: "no"
     depends_on:
       minio:
         condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set myminio http://minio:9000 minioadmin minioadmin;
-      mc mb myminio/orders-events --ignore-existing;
-      mc anonymous set download myminio/orders-events;
-      exit 0;
-      "
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        mc alias set myminio http://minio:9000 minioadmin minioadmin &&
+        mc mb myminio/orders-events --ignore-existing &&
+        mc anonymous set private myminio/orders-events
 
   # Kafka Connect with Debezium (source), JDBC sink, and S3 sink
   kafka-connect:
@@ -168,9 +170,9 @@ services:
       CONNECT_URL: http://kafka-connect:8083
 
   # Order service - persists orders to orders-db
-  order-service:
+  order-management-service:
     build:
-      context: ./order-service
+      context: ./order-management-service
       dockerfile: Dockerfile
     depends_on:
       orders-db:
@@ -186,9 +188,9 @@ services:
       SPRING_SQL_INIT_MODE: never
 
   # Analytics service - reads from analytics-db and S3 (MinIO)
-  analytics-service:
+  analytics-query-service:
     build:
-      context: ./analytics-service
+      context: ./analytics-query-service
       dockerfile: Dockerfile
     depends_on:
       analytics-db:

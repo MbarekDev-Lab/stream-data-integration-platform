@@ -19,7 +19,7 @@
     "fields.whitelist": "id,order_number,customer_id,customer_email,total_amount,currency,status,created_at",
     "errors.tolerance": "all",
     "errors.log.enable": "true",
-    "errors.log.include.messages": "true",
+    "errors.log.include.messages": "false",
     "errors.deadletterqueue.topic.name": "orders.jdbc-sink.dlq",
     "errors.deadletterqueue.topic.replication.factor": "1",
     "errors.deadletterqueue.context.headers.enable": "true",

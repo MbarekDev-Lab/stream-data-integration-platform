@@ -1,4 +1,4 @@
--- Orders database schema for order-service
+-- Orders database schema for the order-management-service reference application
 -- Debezium will capture changes from this database
 
 CREATE TABLE IF NOT EXISTS orders (

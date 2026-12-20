@@ -18,7 +18,7 @@
     "partitioner.class": "io.confluent.connect.storage.partitioner.DefaultPartitioner",
     "errors.tolerance": "all",
     "errors.log.enable": "true",
-    "errors.log.include.messages": "true",
+    "errors.log.include.messages": "false",
     "errors.deadletterqueue.topic.name": "orders.s3-sink.dlq",
     "errors.deadletterqueue.topic.replication.factor": "1",
     "errors.deadletterqueue.context.headers.enable": "true",
