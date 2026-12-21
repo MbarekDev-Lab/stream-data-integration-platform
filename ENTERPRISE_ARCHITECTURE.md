@@ -2,15 +2,13 @@
 
 ## 1. Executive summary
 
-The Enterprise Data Integration Streaming Platform is intended to provide governed, reliable movement of data from operational systems to analytical and archival destinations. The current implementation is an order-domain reference flow:
+The System Data Integration Streaming Platform is intended to provide governed, reliable movement of data from operational systems to analytical and archival destinations. The current implementation is an order-domain reference flow:
 
 `Order Service -> PostgreSQL -> Debezium -> Kafka -> JDBC Sink + S3 Sink -> Analytics PostgreSQL / object storage`
 
-The checked-in Docker Compose environment is a learning POC, not a production platform. The product identity and Java namespaces are now platform-oriented, but the APIs, schemas, and connector configurations are still order-specific. Enterprise value will come from standardized connectors, replayable contracts, decoupled consumers, schema governance, operational controls, and auditable delivery.
+The checked in Docker Compose environment is a learning POC, not a production platform. The product identity and Java namespaces are now platform-oriented, but the APIs, schemas, and connector configurations are still order specific. Enterprise value will come from standardized connectors, replayable contracts, decoupled consumers, schema governance, operational controls, and auditable delivery.
 
 ## 2. Platform identity and naming conventions
-
-The selected product name is **Enterprise Data Integration Streaming Platform**.
 
 - Repository slug: `enterprise-data-integration-streaming-platform`.
 - Java namespace: `com.enterprise.dataintegration`.
